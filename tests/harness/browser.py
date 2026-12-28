@@ -110,7 +110,10 @@ class Browser:
         """Port et chemin, que le navigateur ecrit dans son profil une fois pret."""
         file = self._profile / "DevToolsActivePort"
         for _ in range(300):
-            lines = file.read_text().split() if file.is_file() else []
+            try:
+                lines = file.read_text().split()
+            except OSError:  # pas encore la, ou verrouille pendant que le navigateur l'ecrit
+                lines = []
             if len(lines) == 2:
                 return f"ws://127.0.0.1:{lines[0]}", lines[1]
             await asyncio.sleep(0.1)

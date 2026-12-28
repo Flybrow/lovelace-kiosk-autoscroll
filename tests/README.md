@@ -16,8 +16,8 @@ python tests/run.py
 ```
 
 The first run downloads the Home Assistant frontend from PyPI (about 120 MB, of which 40 MB
-are kept in `.cache/`). After that, everything runs offline and takes about a minute. The
-command exits with 1 if a test fails, 0 otherwise.
+are kept in `.cache/`). After that, everything runs offline and takes one to two minutes.
+The command exits with 1 if a test fails, 0 otherwise.
 
 | Command                                     | Effect                                             |
 | ------------------------------------------- | -------------------------------------------------- |

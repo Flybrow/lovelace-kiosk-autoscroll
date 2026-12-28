@@ -76,12 +76,25 @@ class Page(Connection):
         self.errors = []  # erreurs et exceptions vues en console
         self.dashboard = None
         self._views = []
+        self._latency = 0
+        self._held = []  # requetes retenues par slow_network()
 
     def on_event(self, method, params):
         if method == "Runtime.exceptionThrown":
             self.errors.append(thrown(params["exceptionDetails"]))
         elif method == "Runtime.consoleAPICalled" and params["type"] == "error":
             self.errors.append(" ".join(map(readable, params["args"])))
+        elif method == "Fetch.requestPaused":
+            self._held.append(asyncio.create_task(self._hold(params["requestId"])))
+
+    async def _hold(self, request):
+        await asyncio.sleep(self._latency)
+        await self.send("Fetch.continueRequest", requestId=request)
+
+    async def disconnect(self):
+        for task in self._held:
+            task.cancel()
+        await super().disconnect()
 
     async def load(self, url, dashboard, views, width, height, scale):
         self.dashboard, self._views = dashboard, views
@@ -146,6 +159,15 @@ class Page(Connection):
         await self.js(f"probe.root().lovelace.setEditMode({value})")
         await self.wait(f"probe.root().lovelace.editMode === {value}")
         await asyncio.sleep(0.5)
+
+    async def slow_network(self, seconds):
+        """Retient `seconds` chaque fichier demande a partir de maintenant.
+
+        Simuler une latence bloquerait aussi les autres pages, qui partagent le cache."""
+        self._latency = seconds
+        await self.send("Network.enable")
+        await self.send("Network.setCacheDisabled", cacheDisabled=True)
+        await self.send("Fetch.enable")
 
     async def jump(self, where):
         """Place la page « top » ou « bottom », comme avec la barre de defilement."""

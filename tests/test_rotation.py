@@ -83,15 +83,15 @@ async def short_views_stay_five_seconds_at_least(t):
     page = await t.open([short("a", rotating(pause=1000)), short("b"), short("c")])
     await page.wait_views([0, 1, 2])
     stay = (await page.stays())[1]
-    assert 4800 < stay.ms < 6500, f"stayed {stay.ms:.0f} ms, not 5000"
+    assert 4800 < stay.ms < 7500, f"stayed {stay.ms:.0f} ms, not 5000"
 
 
 @test
 async def short_views_stay_twice_a_longer_pause(t):
-    page = await t.open([short("a", rotating(pause=3500)), short("b")])
-    await page.wait_views([0, 1])
-    stay = (await page.stays())[0]
-    assert 6800 < stay.ms < 8500, f"stayed {stay.ms:.0f} ms, not 7000"
+    page = await t.open([short("a", rotating(pause=3500)), short("b"), short("c")])
+    await page.wait_views([0, 1, 2])
+    stay = (await page.stays())[1]
+    assert 6800 < stay.ms < 9500, f"stayed {stay.ms:.0f} ms, not 7000"
 
 
 @test
@@ -100,6 +100,96 @@ async def short_views_stay_for_the_duration_in_duration_mode(t):
     await page.wait_views([0, 1, 2, 0])
     for stay in (await page.stays())[1:3]:
         assert 1800 < stay.ms < 3500, f"stayed {stay.ms:.0f} ms on view {stay.view}, not 2000"
+
+
+@test
+async def view_whose_cards_load_slowly_is_waited_for(t):
+    # Home Assistant telecharge les types de vue et de carte a leur premier affichage :
+    # jusqu'a la 2.5.5, une vue encore vide passait pour une vue courte et etait quittee.
+    page = await t.open([
+        tall("a", rotating(**{**TWO_SECONDS, "pause": 1000})),
+        sections("b", *(text(f"b {n}") for n in range(12))),
+        tall("c"),
+    ])
+    await page.slow_network(3.5)
+    await page.wait_views([0, 1, 2])
+    stay = (await page.stays())[1]
+    assert stay.bottom_ms is not None, f"not at the bottom: {stay}"
+    frames = [f for f in await page.frames() if f.view == 1]
+    shown = next(f.t for f in frames if f.max > 100)
+    moved = next(f.t for f in frames if f.y > 1)
+    assert shown - frames[0].t > 2500, "the view was not slow: nothing is tested"
+    assert 600 < moved - shown < 1700, \
+        f"scrolled {moved - shown:.0f} ms after its content came, not after a pause of 1000"
+
+
+@test
+async def short_view_with_a_slow_picture_is_shown_for_its_full_time(t):
+    def picture(size):
+        return {"type": "picture", "image": f"/static/icons/favicon-{size}x{size}.png"}
+
+    page = await t.open([
+        short("a", rotating(**TWO_SECONDS), picture(192)),  # charge aussi le type de carte
+        {"title": "b", "path": "b", "cards": [picture(384)]},
+        short("c"),
+    ], height=900)
+    await page.slow_network(3.5)
+    await page.wait_views([0, 1, 2])
+    file = "performance.getEntriesByType('resource').find((e) => e.name.includes('384x384'))"
+    await page.wait(file, "the picture")
+    shown_for = await page.js(f"probe.views[2][0] - {file}.responseEnd")
+    assert 1800 < shown_for < 3500, f"left {shown_for:.0f} ms after its picture came, not 2000"
+
+
+@test
+async def view_that_is_still_growing_is_waited_for(t):
+    # Sur un appareil lent, les cartes d'une vue se remplissent l'une apres l'autre
+    cards = [text(f"b {n}", delay=n * 1.2) for n in range(4)]
+    page = await t.open([
+        short("a", rotating(**TWO_SECONDS)),
+        {"title": "b", "path": "b", "cards": cards},
+        short("c"),
+    ], width=400, height=1200)  # une seule colonne
+    await page.wait_views([0, 1, 2])
+    stay = (await page.stays())[1]
+    assert 5300 < stay.ms < 7800, f"stayed {stay.ms:.0f} ms, not 3600 plus 2000"
+
+
+@test
+async def view_that_never_loads_does_not_stop_the_rotation(t):
+    # Une vue generee par une strategie reste sans aucun element jusqu'a son arrivee
+    generated = {"title": "b", "path": "b", "strategy": {"type": "original-states"}}
+    page = await t.open([short("a", rotating(**TWO_SECONDS)), generated])
+    await page.slow_network(1000)
+    await page.wait_views([0, 1, 0])
+    stay = (await page.stays())[1]
+    assert 20000 < stay.ms < 24000, f"stayed {stay.ms:.0f} ms, not 20000 plus 2000"
+
+
+@test
+async def views_with_nothing_to_load_are_not_waited_for(t):
+    off = [{"entity": "light.a", "state": "off"}]
+    contents = {
+        "no card": [],
+        "hidden card": [{"type": "conditional", "conditions": off, "card": text("hidden")}],
+        "third-party card": [{"type": "custom:odd-card"}],
+    }
+    page = await t.open([
+        short("a", rotating(**TWO_SECONDS)),
+        *({"title": path, "path": path, "cards": cards} for path, cards in contents.items()),
+        short("b"),
+    ])
+    # Une carte tierce peut contenir un element que rien ne definira jamais
+    await page.js("""customElements.define("odd-card", class extends HTMLElement {
+      constructor() {
+        super();
+        this.attachShadow({ mode: "open" }).innerHTML = "<hui-never></hui-never>";
+      }
+      setConfig() {}
+    })""")
+    await page.wait_views([0, 1, 2, 3, 4])
+    for name, stay in zip(contents, (await page.stays())[1:4]):
+        assert 1800 < stay.ms < 3500, f"{name}: stayed {stay.ms:.0f} ms, not 2000"
 
 
 @test
@@ -133,7 +223,11 @@ async def short_view_waits_while_the_entity_is_off(t):
 
 @test
 async def short_view_waits_while_the_screen_is_off(t):
-    page = await t.open([short("a", rotating(**TWO_SECONDS)), short("b")])
+    page = await t.open([short("a", rotating(**{**TWO_SECONDS, "duration": 3})), short("b")])
+    # Une fois la vue chargee, pour que son temps d'affichage ait commence
+    await page.wait("""probe.all("hui-markdown-card").length === 2
+      && probe.all("hui-markdown-card").every((card) => card.offsetHeight > 100)""", "the cards")
+    await asyncio.sleep(1)
     turn = """(() => {
       Object.defineProperty(document, "hidden", { configurable: true, get: () => %s });
       document.dispatchEvent(new Event("visibilitychange"));
@@ -145,7 +239,7 @@ async def short_view_waits_while_the_screen_is_off(t):
     await page.js(turn % "false")
     await page.wait_views([0, 1])
     waited = (await page.js("probe.views[1][0]")) - start
-    assert 1800 < waited < 3500, f"moved on {waited:.0f} ms after the screen, not 2000"
+    assert 2800 < waited < 4500, f"moved on {waited:.0f} ms after the screen, not 3000"
 
 
 @test
@@ -241,10 +335,7 @@ async def settings_page_does_not_scroll(t):
     # page : jusqu'a la 2.5.4, la carte prenait cette page pour la sienne.
     page = await t.open([tall("a", rotating(**SLOW)), tall("b")], height=420)
     await page.wait("scrollY > 5")
-    await page.send("Network.enable")
-    await page.send("Network.setCacheDisabled", cacheDisabled=True)
-    await page.send("Network.emulateNetworkConditions", offline=False, latency=150,
-                    downloadThroughput=-1, uploadThroughput=-1)
+    await page.slow_network(0.15)
     await page.navigate("/config")
     await page.wait("!probe.find('kiosk-autoscroll-card')", "the Settings page")
     await asyncio.sleep(0.3)

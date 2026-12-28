@@ -2,6 +2,21 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.5.6 — 28 December 2026
+
+### Rotation (`rotateViews`)
+
+- **A view that loads slowly is no longer left before it shows.** On a slow network
+  or tablet, a view still empty after a few seconds (8 with the default `pause`)
+  passed for a view that fits on the screen, and rotation moved on. It now waits
+  for the cards and images of the view, up to 20 seconds, before its `pause` and
+  its display time start. A view that is empty on purpose is not waited for.
+
+### Development
+
+- The repository now has tests, which run the plugin in the real Home Assistant
+  interface: see [tests/README.md](tests/README.md).
+
 ## 2.5.5 — 28 December 2026
 
 ### Rotation (`rotateViews`)

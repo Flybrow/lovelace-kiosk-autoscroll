@@ -79,6 +79,7 @@ class Backend:
         self._frontend = frontend
         self._plugin = plugin
         self._subscriptions = []  # (connexion, numero d'abonnement aux entites)
+        self._tasks = []  # reponses retardees
         self._dashboards = {"lovelace": {"views": [{"title": "home", "cards": []}]}}
         self.saved = {}  # derniere configuration enregistree, par tableau de bord
         self._states = {
@@ -157,9 +158,19 @@ class Backend:
         await socket.send_json({"id": number, "type": "result", **result})
         event = self._first_event(kind, message)
         if event is not None:
-            await socket.send_json({"id": number, "type": "event", "event": event})
+            # Carte texte lente : voir `delay` dans dashboards.py
+            delay = message.get("variables", {}).get("config", {}).get("delay", 0)
+            sending = self._send_event(socket, number, event, delay)
+            if delay:
+                self._tasks.append(asyncio.create_task(sending))
+            else:
+                await sending
         if kind == "subscribe_entities":
             self._subscriptions.append((socket, number))
+
+    async def _send_event(self, socket, number, event, delay):
+        await asyncio.sleep(delay)
+        await socket.send_json({"id": number, "type": "event", "event": event})
 
     def _result(self, kind, message):
         if kind == "get_panels":

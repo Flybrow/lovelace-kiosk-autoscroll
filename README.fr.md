@@ -155,6 +155,9 @@ la vue suivante** du tableau de bord, et ainsi de suite en boucle.
 - **Vues courtes** : une vue qui tient à l'écran n'a rien à faire défiler. Elle
   reste affichée deux fois la `pause`, 5 secondes au minimum (ou `duration` en
   mode `duration`), puis la rotation continue.
+- **Vues lentes** : tant que les cartes ou les images d'une vue se chargent, la
+  rotation les attend, 20 secondes au maximum. La `pause` et le temps d'affichage de
+  la vue ne courent qu'ensuite.
 - **Une carte par page** : si une autre vue possède sa propre carte Kiosk, c'est
   elle qui pilote cette page (réglages locaux prioritaires).
 - Quand on **quitte le tableau de bord**, la rotation s'arrête.

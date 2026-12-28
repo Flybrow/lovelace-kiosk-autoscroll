@@ -9,9 +9,10 @@ def tile(entity):
     return {"type": "tile", "entity": entity}
 
 
-def text(title, lines=6):
+def text(title, lines=6, **options):
+    """Carte texte ; avec `delay=2`, elle reste vide pendant 2 s."""
     content = "\n\n".join(f"line {n}" for n in range(lines))
-    return {"type": "markdown", "content": f"### {title}\n{content}"}
+    return {"type": "markdown", "content": f"### {title}\n{content}", **options}
 
 
 def tall(path, *cards, count=12, **options):

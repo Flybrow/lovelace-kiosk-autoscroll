@@ -2,6 +2,22 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.5.6 — 28 décembre 2026
+
+### Rotation (`rotateViews`)
+
+- **Une vue lente à charger n'est plus quittée avant de s'afficher.** Sur un réseau
+  ou une tablette lents, une vue encore vide après quelques secondes (8 avec la
+  `pause` par défaut) passait pour une vue qui tient à l'écran, et la rotation
+  continuait. Elle attend désormais les cartes et les images de la vue, 20 secondes
+  au maximum, avant de faire courir sa `pause` et son temps d'affichage. Une vue
+  volontairement vide n'est pas attendue.
+
+### Développement
+
+- Le dépôt contient désormais des tests, qui font tourner le plugin dans la vraie
+  interface de Home Assistant : voir [tests/README.md](tests/README.md).
+
 ## 2.5.5 — 28 décembre 2026
 
 ### Rotation (`rotateViews`)

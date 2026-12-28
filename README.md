@@ -149,6 +149,9 @@ view** of the dashboard, and so on in a loop.
 - **Short views**: a view that fits on the screen has nothing to scroll. It is
   shown for twice the `pause`, 5 seconds at least (or for `duration` in
   `duration` mode), then rotation moves on.
+- **Slow views**: while the cards or images of a view are still loading, rotation
+  waits for them, up to 20 seconds. The `pause` and the display time of the view
+  only start after that.
 - **One card per page**: if another view has its own Kiosk card, that card drives
   its page (local settings take priority).
 - When you **leave the dashboard**, rotation stops.

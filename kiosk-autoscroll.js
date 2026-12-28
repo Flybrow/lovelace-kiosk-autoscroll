@@ -472,7 +472,7 @@
     return cachedScroller || docScroller();
   }
 
-  function bfsFind(root, predicate) {
+  function bfsFind(root, predicate, opens) {
     const queue = [root || document.body];
     let guard = 0;
     let head = 0;
@@ -483,7 +483,7 @@
       try {
         if (predicate(el)) return el;
       } catch (e) {}
-      if (el.shadowRoot) queue.push.apply(queue, el.shadowRoot.children);
+      if (el.shadowRoot && (!opens || opens(el))) queue.push.apply(queue, el.shadowRoot.children);
       if (el.children) queue.push.apply(queue, el.children);
     }
     return null;
@@ -621,10 +621,13 @@
   const VIEW_SETTLE_MS = 400;
   // Affichage minimal, en rotation, d'une vue qui tient a l'ecran.
   const MIN_SHORT_VIEW_MS = 5000;
+  // Attente maximale, en rotation, d'une vue dont le contenu charge encore.
+  const MAX_LOADING_MS = 20000;
   // Ecart encore considere comme « en bas » : scrollHeight et clientHeight sont
   // arrondis, pas la position (densite d'ecran ou zoom fractionnaires).
   const END_TOLERANCE_PX = 3;
-  let settleMs = 0;          // attente a compter du prochain passage de la boucle
+  let settleMs = 0;          // attente a l'arrivee sur une vue
+  let arrivedAt = 0;         // premier passage de la boucle sur cette vue
   let rotatePending = false; // arrive en bas : vue suivante a la fin de la pause
   let shortSince = 0;        // debut d'affichage d'une vue sans defilement
 
@@ -702,6 +705,7 @@
     touchingSince = 0;
     rotatePending = false;
     shortSince = 0;
+    arrivedAt = 0;
     settleMs = VIEW_SETTLE_MS;
   }
 
@@ -719,6 +723,37 @@
     if (!gotoNextView(hass)) return false;
     settleMs = Math.max(cfg.pause, VIEW_SETTLE_MS); // onNav() vient de passer
     return true;
+  }
+
+  // Vue encore en chargement. Appareil lent : ses cartes se remplissent l'une apres
+  // l'autre, et elle grandit. Reseau lent : HA telecharge a la demande ses types de vue
+  // et de carte ; d'ici la, l'element existe sans etre defini. Une vue vide expres ne
+  // fait ni l'un ni l'autre.
+  const GROWTH_PX = 10;
+  const viewStates = new WeakMap(); // par vue : hauteur atteinte, dernier parcours sans attente
+  function viewIsLoading() {
+    const view = currentViewElement();
+    const content = view && view.firstElementChild;
+    if (!content) return !!view; // vue generee par une strategie, pas encore arrivee
+    const now = performance.now();
+    const height = content.offsetHeight;
+    const state = viewStates.get(view) || { height: height, loadedAt: 0 };
+    const grows = height > state.height + GROWTH_PX;
+    state.height = Math.max(state.height, height);
+    if (!grows && now - state.loadedAt >= IDLE_MS) {
+      state.loadedAt = bfsFind(view, isPending, isHaElement) ? 0 : now;
+    }
+    viewStates.set(view, state);
+    return grows || !state.loadedAt;
+  }
+  function isPending(el) {
+    if (el.localName === "img") return !el.complete && !el.naturalWidth;
+    return isHaElement(el) && !el.matches(":defined");
+  }
+  // Seuls les elements de HA sont ouverts et attendus : une carte tierce peut en contenir
+  // un qui ne sera jamais defini.
+  function isHaElement(el) {
+    return el.localName.indexOf("hui-") === 0;
   }
 
   function shortViewMs(cfg) {
@@ -853,10 +888,10 @@
     const now = performance.now();
     // Compte d'ici et non du changement d'URL : le rendu de la nouvelle vue a pu
     // bloquer la page plus longtemps que le delai lui-meme.
-    if (settleMs) {
+    if (!arrivedAt) {
+      arrivedAt = now;
       pausedUntil = now + settleMs;
       shortSince = now;
-      settleMs = 0;
     }
 
     const entry = resolveEntry();
@@ -877,6 +912,15 @@
     const horiz = isHorizontal(cfg);
     // Avant les pauses : sinon la barre reapparait au debut de chaque vue
     if (cfg.hideScrollbar) hideScrollbarOn(getScroller(horiz, entry.card));
+
+    // Rotation : le temps d'une vue ne court qu'une fois son contenu charge. Sinon une
+    // vue lente passe pour une vue courte, et est quittee avant de s'afficher.
+    if (cfg.rotateViews && virtualPos === null && now - arrivedAt < MAX_LOADING_MS
+        && !findScroller(horiz, entry.card) && viewIsLoading()) {
+      pausedUntil = now + settleMs;
+      shortSince = now;
+      return PAUSE_POLL_MS;
+    }
 
     if (now < pausedUntil) {
       lastActive = 0;
