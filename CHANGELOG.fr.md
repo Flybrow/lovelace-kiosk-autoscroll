@@ -2,6 +2,64 @@
 
 🇬🇧 **[English version](CHANGELOG.md)**
 
+## 2.5.5 — 28 décembre 2026
+
+### Rotation (`rotateViews`)
+
+- **Plus de vues sautées.** Home Assistant change de vue juste après l'adresse : le
+  plugin voyait encore la vue précédente, déjà en bas, et repartait aussitôt. Sur
+  cinq vues, la deuxième et la quatrième ne s'affichaient jamais au premier tour.
+  Il attend désormais la nouvelle vue, et `pause` s'applique en bas de chaque vue,
+  puis en haut de la suivante.
+- **La rotation ne se bloque plus sur une vue qui tient à l'écran.** Cette vue reste
+  affichée deux fois la `pause`, 5 secondes au minimum (ou `duration` en mode
+  `duration`), puis la rotation continue.
+- **La rotation ne revient plus sans cesse à la première vue** quand le chemin d'une
+  vue contient un caractère accentué.
+- **`entity` est désormais suivie sur les vues sans carte** : éteindre l'entité
+  pendant que l'une d'elles était affichée n'arrêtait rien.
+- **Une grande carte n'est plus prise pour la page** : sur une vue sans carte, une
+  carte à défilement interne pouvait se mettre à défiler à la place de la vue.
+
+### Corrections
+
+- **La page Paramètres ne défile plus toute seule** quand on quitte un tableau de
+  bord en rotation. Home Assistant laisse l'ancien tableau de bord à l'écran le
+  temps de charger la page suivante, et la carte prenait cette page pour la sienne.
+- **Le `mode: duration` ne saute plus après une interaction.** La page rattrapait en
+  une seule image le temps passé en pause ; elle reprend désormais à la même allure.
+- **Plus de trou dans les vues « sections ».** La carte occupait encore une cellule
+  de la grille et décalait les autres ; toute la cellule est maintenant masquée.
+- **Réglages qui bloquaient tout sans message.** `users: []`, que l'éditeur laissait
+  après le retrait de la dernière personne, signifie de nouveau « tout le monde ».
+  Un nombre entre guillemets (`pause: "4000"`) est lu comme un nombre. Une option
+  laissée vide (`speed:`) garde sa valeur par défaut.
+- **Fermer une fenêtre de détail de Home Assistant** n'écourte plus la pause et
+  n'inverse plus le sens.
+- **Le défilement ne reprend plus sous un doigt** maintenu sur l'écran plus longtemps
+  que `pauseOnInteraction`.
+- **Éditeur** : les options non réglées affichent désormais la valeur réellement
+  appliquée (`easing` apparaissait désactivé alors qu'il était actif), et changer de
+  mode ne corrompt plus une liste `users` écrite en texte.
+- La barre de défilement masquée ne réapparaît plus un instant au changement de vue.
+- Un recul de l'horloge système ne prolonge plus la pause.
+- Les erreurs du moteur sont signalées une fois dans la console du navigateur
+  (`KIOSK-AUTOSCROLL`) au lieu d'être ignorées, et ne se répètent plus à chaque image.
+
+### Performances
+
+- **Plus de gel régulier en rotation** sur une grande vue sans carte : tout le tableau
+  de bord était fouillé toutes les 5 secondes pour trouver son conteneur de
+  défilement. La recherche part désormais de la vue affichée. Mesuré sur une vue de
+  7 800 éléments, processeur ralenti 6 fois : les gels d'environ 0,3 s disparaissent
+  et l'usage du processeur passe de 16 % à 7 %.
+- Une vue qui n'a rien à faire défiler est fouillée toutes les 5 secondes au lieu de
+  chaque seconde.
+
+### Documentation
+
+- L'option `enabled` figure désormais dans le README.
+
 ## 2.5.4 — 13 septembre 2026
 
 Regroupe les versions 2.5.2 et 2.5.3, publiées le 13 septembre 2026.

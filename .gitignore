@@ -10,10 +10,6 @@ desktop.ini
 *.swo
 *~
 
-# Outils tiers / instructions locales (hors dépôt public)
-.github/copilot-instructions.md
-CLAUDE.md
-
 # Logs / divers
 *.log
 node_modules/

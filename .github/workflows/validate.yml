@@ -15,9 +15,23 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      # L'action retelecharge le README depuis GitHub et prend un rate reseau pour
+      # une absence d'images : un echec isole a droit a un second essai.
       - name: HACS Action
+        id: hacs
+        continue-on-error: true
+        uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main @ 2026-06-20
+        with:
+          category: plugin
+
+      - name: Wait before the second attempt
+        if: steps.hacs.outcome == 'failure'
+        run: sleep 60
+
+      - name: HACS Action (second attempt)
+        if: steps.hacs.outcome == 'failure'
         uses: hacs/action@1ebf01c408f29afcb6406bd431bc98fd8cbb15aa # main @ 2026-06-20
         with:
           category: plugin

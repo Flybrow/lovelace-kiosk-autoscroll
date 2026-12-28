@@ -81,7 +81,7 @@
     },
     fr: {
       cardName: "Kiosk Auto Scroll",
-      cardDescription: "Carte invisible : active le defilement automatique (mode kiosque) sur ce tableau de bord.",
+      cardDescription: "Carte invisible : active le défilement automatique (mode kiosque) sur ce tableau de bord.",
       cardDesc: "Carte invisible : active le défilement automatique (mode kiosque) sur ce tableau de bord. Invisible hors édition.",
       statMode: "Mode ",
       statAxis: " • axe ",
@@ -178,10 +178,31 @@
     return v < lo ? lo : (v > hi ? hi : v);
   }
 
+  // Cle absente, ou presente sans valeur dans le YAML (`speed:`).
+  function isBlank(v) {
+    return v === undefined || v === null || v === "";
+  }
+
   function toList(v) {
-    if (v === null || v === undefined || v === "") return null;
-    if (Array.isArray(v)) return v.map(String);
-    return String(v).split(",").map(function (s) { return s.trim(); }).filter(Boolean);
+    if (isBlank(v)) return null;
+    const list = (Array.isArray(v) ? v : String(v).split(","))
+      .map(function (s) { return isBlank(s) ? "" : String(s).trim(); })
+      .filter(Boolean);
+    return list.length ? list : null; // liste vide = aucune restriction
+  }
+
+  // Config appliquee par le moteur : une cle vide garde sa valeur par defaut, et un
+  // nombre entre guillemets redevient un nombre (sinon `now + "4000"` concatene et
+  // fige le defilement).
+  const NUMERIC_KEYS = ["speed", "duration", "interval", "pause", "pauseOnInteraction"];
+  function effectiveConfig(raw) {
+    const cfg = Object.assign({}, DEFAULTS);
+    Object.keys(raw || {}).forEach(function (k) {
+      if (!isBlank(raw[k])) cfg[k] = raw[k];
+    });
+    NUMERIC_KEYS.forEach(function (k) { cfg[k] = Number(cfg[k]); });
+    cfg.users = toList(cfg.users);
+    return cfg;
   }
 
   function parseHM(s) {
@@ -238,7 +259,7 @@
   }
 
   function userAllowed(cfg, hass) {
-    const filter = toList(cfg.users);
+    const filter = cfg.users; // deja nettoye par effectiveConfig()
     if (!filter) return true;
     const u = hass && hass.user;
     if (!u) return false;
@@ -311,8 +332,8 @@
     return null;
   }
 
-  // Sans carte sur la vue (rotation heritee) : recherche en largeur limitee au
-  // panneau Lovelace si on le connait, et qui ignore toujours le menu lateral.
+  // Dernier recours, si ni un ancetre ni le document ne defile : recherche en
+  // largeur limitee au panneau Lovelace, et qui ignore toujours le menu lateral.
   function scrollerFromSearch(horiz) {
     getLovelace();
     const root = lovelaceHost && lovelaceHost.isConnected ? lovelaceHost : document.body;
@@ -341,15 +362,42 @@
     return best;
   }
 
+  function docScroller() {
+    return document.scrollingElement || document.documentElement;
+  }
+
+  // Vue affichee : point de depart quand elle ne porte pas de carte.
+  function currentViewElement() {
+    getLovelace();
+    if (!lovelaceHost || !lovelaceHost.isConnected) return null;
+    return bfsFind(lovelaceHost, function (el) { return el.localName === "hui-view"; });
+  }
+
+  // Premier ancetre defilable de la carte (ou de la vue), sinon le document s'il
+  // defile. Peu couteux, contrairement a la recherche dans tout le panneau.
   function findScroller(horiz, anchor) {
-    const fallback = document.scrollingElement || document.documentElement;
-    if (anchor && anchor.isConnected) {
-      const own = scrollerFromAnchor(anchor, horiz);
-      if (own) return own;
-      // Aucun ancetre ne defile : c'est le document qui porte la vue.
-      if (getMax(fallback, horiz) > 1) return fallback;
-    }
-    return scrollerFromSearch(horiz) || fallback;
+    const from = anchor && anchor.isConnected ? anchor : currentViewElement();
+    const own = scrollerFromAnchor(from, horiz);
+    if (own) return own;
+    const doc = docScroller();
+    return getMax(doc, horiz) > 1 ? doc : null;
+  }
+
+  // Une vue immobile n'est fouillee chaque seconde qu'a son arrivee (Lovelace la
+  // construit peut-etre encore), puis a intervalle long.
+  const SCROLLER_RECHECK_MS = 5000;
+  const SEARCH_RETRY_MS = 1000;
+  const FAST_SEARCHES = 5;
+  let searchMisses = 0;
+  let searchedAt = 0;
+  function searchScroller(horiz) {
+    const now = performance.now();
+    const every = searchMisses < FAST_SEARCHES ? SEARCH_RETRY_MS : SCROLLER_RECHECK_MS;
+    if (searchMisses && now - searchedAt < every) return null;
+    searchedAt = now;
+    const found = scrollerFromSearch(horiz);
+    searchMisses = found ? 0 : searchMisses + 1;
+    return found;
   }
 
   // --- Masquage de la barre de defilement ---------------------------------
@@ -405,35 +453,23 @@
     }
   }
 
-  // Le repli sur le document est lui aussi mis en cache (sinon BFS complet avec
-  // getComputedStyle a chaque image), mais reverifie periodiquement : la vraie
-  // vue defilante peut n'etre rendue qu'apres coup par Lovelace.
-  const FALLBACK_RECHECK_MS = 5000;
+  // Conteneur memorise tant qu'il defile (sinon recherche a chaque image), puis
+  // reverifie periodiquement : la vraie vue peut n'etre defilable qu'apres coup.
+  // Cette verification se limite aux candidats directs, sans refouiller le panneau.
   let cachedScroller = null;
   let cachedKey = null;
   let cachedAt = 0;
   function getScroller(horiz, anchor) {
     const key = location.pathname + "|" + (horiz ? "h" : "v");
-    const now = Date.now();
-    if (cachedScroller && cachedScroller.isConnected && key === cachedKey) {
-      const fallback = document.scrollingElement || document.documentElement;
-      if (cachedScroller !== fallback || now - cachedAt < FALLBACK_RECHECK_MS) {
-        return cachedScroller;
-      }
-    }
-    const found = findScroller(horiz, anchor);
-    const fallback = document.scrollingElement || document.documentElement;
-    // Un repli non defilable n'est pas memorise : la vue Lovelace est souvent
-    // encore en cours de rendu, il faut la rechercher au prochain passage (1 s)
-    // plutot qu'attendre FALLBACK_RECHECK_MS.
-    if (found && (found !== fallback || getMax(found, horiz) > 1)) {
-      cachedScroller = found;
-      cachedKey = key;
-      cachedAt = now;
-    } else {
-      cachedScroller = null;
-    }
-    return found;
+    const now = performance.now();
+    const usable = cachedScroller && cachedScroller.isConnected && key === cachedKey
+      && getMax(cachedScroller, horiz) > 1;
+    if (usable && now - cachedAt < SCROLLER_RECHECK_MS) return cachedScroller;
+    cachedScroller = findScroller(horiz, anchor)
+      || (usable ? cachedScroller : searchScroller(horiz));
+    cachedKey = key;
+    cachedAt = now;
+    return cachedScroller || docScroller();
   }
 
   function bfsFind(root, predicate) {
@@ -462,7 +498,7 @@
     if (lovelaceHost && lovelaceHost.isConnected && lovelaceHost.lovelace) {
       return lovelaceHost.lovelace;
     }
-    const now = Date.now();
+    const now = performance.now();
     if (!lovelaceHost && lovelaceMissAt && now - lovelaceMissAt < LOVELACE_RETRY_MS) {
       return null;
     }
@@ -488,13 +524,26 @@
     return parts.length ? parts[0] : "";
   }
 
+  // Memes regles que HA (hui-root) : segment decode par decodeURI, vue designee
+  // par son chemin ou, a defaut, par son indice.
+  function decodeSegment(s) {
+    try {
+      return decodeURI(s);
+    } catch (e) {
+      return s;
+    }
+  }
+  function viewSegment(view, index) {
+    return String(view && view.path ? view.path : index);
+  }
+
   function gotoNextView(hass) {
     const ll = getLovelace();
     if (!ll || !ll.config || !Array.isArray(ll.config.views)) return false;
     const parts = location.pathname.split("/").filter(Boolean);
     if (!parts.length) return false;
     const dashboard = parts[0];
-    const current = parts.length > 1 ? parts[1] : "";
+    const current = parts.length > 1 ? decodeSegment(parts[1]) : "";
     const views = ll.config.views;
 
     // Indices des vues affichables uniquement (pas de sous-vue, pas de vue masquee)
@@ -506,16 +555,13 @@
 
     let idx = -1;
     for (let i = 0; i < views.length; i++) {
-      const seg = views[i].path != null ? String(views[i].path) : String(i);
-      if (seg === current) { idx = i; break; }
+      if (viewSegment(views[i], i) === current || String(i) === current) { idx = i; break; }
     }
     // Position dans le pool ; si la vue courante n'y est pas, on repart du debut
     let p = pool.indexOf(idx);
     if (p < 0) p = -1;
     const next = pool[(p + 1) % pool.length];
-    const nv = views[next];
-    const seg = nv.path != null ? nv.path : next;
-    history.pushState(null, "", "/" + dashboard + "/" + seg);
+    history.pushState(null, "", "/" + dashboard + "/" + viewSegment(views[next], next));
     window.dispatchEvent(new Event("location-changed"));
     return true;
   }
@@ -546,7 +592,7 @@
   // Faux seulement si la config est lisible ET ne contient plus la carte :
   // une config indisponible ne doit pas couper la rotation.
   function controllerStillConfigured() {
-    const now = Date.now();
+    const now = performance.now();
     if (now - controllerCheckedAt < CONTROLLER_RECHECK_MS) return true;
     controllerCheckedAt = now;
     const ll = getLovelace();
@@ -561,6 +607,7 @@
   let virtualPos = null;
   let lastWritten = null;
   let lastScroller = null;
+  // Echeances en performance.now() : l'heure systeme, elle, peut reculer.
   let pausedUntil = 0;
   let userActiveUntil = 0;
   let newLeg = true;
@@ -568,6 +615,18 @@
   let lastActive = 0;
   let lastPauseOnInteraction = DEFAULTS.pauseOnInteraction;
   let lastTs = 0;
+
+  // HA n'echange la vue qu'apres le rendu qui suit le changement d'URL : sans ce
+  // delai, le moteur voit encore l'ancienne vue, en bas, et repart aussitot.
+  const VIEW_SETTLE_MS = 400;
+  // Affichage minimal, en rotation, d'une vue qui tient a l'ecran.
+  const MIN_SHORT_VIEW_MS = 5000;
+  // Ecart encore considere comme « en bas » : scrollHeight et clientHeight sont
+  // arrondis, pas la position (densite d'ecran ou zoom fractionnaires).
+  const END_TOLERANCE_PX = 3;
+  let settleMs = 0;          // attente a compter du prochain passage de la boucle
+  let rotatePending = false; // arrive en bas : vue suivante a la fin de la pause
+  let shortSince = 0;        // debut d'affichage d'une vue sans defilement
 
   const activeCards = new Set();
   let globalController = null;
@@ -580,8 +639,11 @@
     let blocked = false;
     activeCards.forEach(function (card) {
       if (!card.isConnected) return;
+      // HA laisse l'ancien panneau affiche le temps de charger le suivant : sans ce
+      // test, la carte ferait defiler la page ou l'utilisateur vient d'aller.
+      if (card._dashboard !== dash) return;
       if (!card._hass) return; // pas encore initialisee : ni active, ni bloquante
-      const c = Object.assign({}, DEFAULTS, card._config || {});
+      const c = card._effective || DEFAULTS;
       // Une carte presente mais desactivee (ou interdite a cet utilisateur)
       // doit aussi neutraliser une rotation globale heritee d'une autre vue.
       if (c.enabled === false || !userAllowed(c, card._hass)) { blocked = true; return; }
@@ -603,19 +665,30 @@
         globalController = null;
         return null;
       }
-      return { cfg: globalController.cfg, hass: globalController.hass, card: null };
+      // `hass` est remplace a chaque changement d'etat : celui de la carte d'origine
+      // est fige depuis qu'on a quitte sa vue, on lit celui du panneau.
+      const live = lovelaceHost && lovelaceHost.isConnected ? lovelaceHost.hass : null;
+      return { cfg: globalController.cfg, hass: live || globalController.hass, card: null };
     }
     return null;
   }
 
-  function onInteract() {
+  // Doigt pose : pause tant que dure le contact, le delai ne court qu'au relacher.
+  // Borne de securite : si l'element touche est retire du DOM, son `touchend`
+  // n'arrive jamais jusqu'ici.
+  const MAX_TOUCH_MS = 60000;
+  let touchingSince = 0;
+  function onInteract(e) {
     if (!activeCards.size && !globalController) return;
-    userActiveUntil = Date.now() + lastPauseOnInteraction;
+    const now = performance.now();
+    if (e.touches) touchingSince = e.touches.length ? now : 0;
+    userActiveUntil = now + lastPauseOnInteraction;
   }
 
-  function onNav() {
-    releaseScrollbar();
+  // Nouvelle vue : on repart vers le bas, sans rien garder de la precedente.
+  function resetMotion() {
     cachedScroller = null;
+    searchMisses = 0;
     virtualPos = null;
     lastWritten = null;
     lastScroller = null;
@@ -626,6 +699,32 @@
     lastActive = 0;
     lastTs = 0;
     userActiveUntil = 0;
+    touchingSince = 0;
+    rotatePending = false;
+    shortSince = 0;
+    settleMs = VIEW_SETTLE_MS;
+  }
+
+  let navPath = null;
+  function onNav() {
+    // Fermer un dialogue de HA fait un history.back() : meme page, rien ne change
+    if (location.pathname === navPath) return;
+    navPath = location.pathname;
+    resetMotion();
+    wake();
+  }
+
+  // Passe a la vue suivante, qui commence par sa pause en haut.
+  function rotate(cfg, hass) {
+    if (!gotoNextView(hass)) return false;
+    settleMs = Math.max(cfg.pause, VIEW_SETTLE_MS); // onNav() vient de passer
+    return true;
+  }
+
+  function shortViewMs(cfg) {
+    return cfg.mode === "duration"
+      ? cfg.duration * 1000
+      : Math.max(cfg.pause * 2, MIN_SHORT_VIEW_MS);
   }
 
   // Cadence : rAF quand ca defile, minuteur quand c'est inhibe (economie CPU/batterie)
@@ -656,6 +755,7 @@
   }
   function stop() {
     releaseScrollbar();
+    shortSince = 0;
     if (rafId !== null) {
       cancelAnimationFrame(rafId);
       rafId = null;
@@ -668,6 +768,13 @@
   function ensureRunning() {
     if (rafId === null && idleId === null && running()) start();
   }
+  // Boucle en attente sur minuteur : la relancer tout de suite.
+  function wake() {
+    if (idleId === null) return;
+    clearTimeout(idleId);
+    idleId = null;
+    ensureRunning();
+  }
 
   function onVisibility() {
     if (document.hidden) stop();
@@ -676,7 +783,9 @@
 
   // Ecouteurs globaux : poses a la premiere carte, retires des que plus aucune
   // carte ni rotation n'est active. Rien ne reste accroche a la page sinon.
-  const INTERACTION_EVENTS = ["wheel", "touchstart", "pointerdown", "keydown"];
+  const INTERACTION_EVENTS = [
+    "wheel", "touchstart", "touchend", "touchcancel", "pointerdown", "pointerup", "keydown"
+  ];
   let listening = false;
   function attachListeners() {
     if (listening) return;
@@ -687,6 +796,7 @@
     window.addEventListener("location-changed", onNav);
     window.addEventListener("popstate", onNav);
     document.addEventListener("visibilitychange", onVisibility);
+    onNav(); // la page a pu changer pendant que rien n'ecoutait
   }
   function detachListeners() {
     if (!listening) return;
@@ -704,9 +814,12 @@
     stop();
     detachListeners();
     cachedScroller = null;
+    lastScroller = null;
     lovelaceHost = null;
     lovelaceMissAt = 0;
   }
+
+  let lastError = null;
 
   function loop(ts) {
     rafId = null;
@@ -714,47 +827,94 @@
     let wait = 0;
     try {
       wait = step(ts) || 0;
-    } catch (e) {}
+    } catch (e) {
+      // Une erreur durable ne doit ni tourner a chaque image, ni rester muette
+      wait = IDLE_MS;
+      const msg = String(e);
+      if (msg !== lastError) {
+        lastError = msg;
+        console.error("KIOSK-AUTOSCROLL: engine error", e);
+      }
+    }
     if (!activeCards.size && !globalController) { shutdown(); return; }
     scheduleNext(wait);
   }
 
+  // Defilement suspendu par une condition : a la reprise, une vue courte est de
+  // nouveau montree en entier.
+  function inhibited() {
+    lastActive = 0;
+    shortSince = 0;
+    return IDLE_MS;
+  }
+
   // Retourne le nombre de ms a attendre avant le prochain passage (0 = frame suivante).
   function step(ts) {
+    const now = performance.now();
+    // Compte d'ici et non du changement d'URL : le rendu de la nouvelle vue a pu
+    // bloquer la page plus longtemps que le delai lui-meme.
+    if (settleMs) {
+      pausedUntil = now + settleMs;
+      shortSince = now;
+      settleMs = 0;
+    }
+
     const entry = resolveEntry();
     if (!entry) { releaseScrollbar(); return IDLE_MS; }
     const cfg = entry.cfg;
     const hass = entry.hass;
     lastPauseOnInteraction = cfg.pauseOnInteraction;
+    if (!cfg.hideScrollbar) releaseScrollbar();
 
-    const now = Date.now();
     const dt = lastTs ? clamp(ts - lastTs, 0, 100) : 16;
     lastTs = ts;
+
+    if (document.hidden) return inhibited();
+    if (isEditMode()) { releaseScrollbar(); return inhibited(); }
+    if (!withinHours(cfg.activeHours)) return inhibited();
+    if (!entityActive(hass, cfg.entity)) return inhibited();
+
+    const horiz = isHorizontal(cfg);
+    // Avant les pauses : sinon la barre reapparait au debut de chaque vue
+    if (cfg.hideScrollbar) hideScrollbarOn(getScroller(horiz, entry.card));
 
     if (now < pausedUntil) {
       lastActive = 0;
       return Math.min(pausedUntil - now, PAUSE_POLL_MS);
     }
-    if (document.hidden) { lastActive = 0; return IDLE_MS; }
-    if (isEditMode()) { lastActive = 0; releaseScrollbar(); return IDLE_MS; }
-    if (!withinHours(cfg.activeHours)) { lastActive = 0; return IDLE_MS; }
-    if (!entityActive(hass, cfg.entity)) { lastActive = 0; return IDLE_MS; }
-
+    if (touchingSince && now - touchingSince < MAX_TOUCH_MS) {
+      lastActive = 0;
+      return PAUSE_POLL_MS;
+    }
     if (now < userActiveUntil) {
       lastActive = 0;
       return Math.min(userActiveUntil - now, PAUSE_POLL_MS);
     }
 
-    const horiz = isHorizontal(cfg);
     const scroller = getScroller(horiz, entry.card);
     if (!scroller) return IDLE_MS;
 
-    if (cfg.hideScrollbar) hideScrollbarOn(scroller);
-    else releaseScrollbar();
-
     const max = getMax(scroller, horiz);
-    if (max <= 1) return IDLE_MS;
+    if (max <= 1) {
+      if (!cfg.rotateViews) return IDLE_MS;
+      // Rotation : une vue qui tient a l'ecran est montree un temps, puis on avance
+      if (!shortSince) shortSince = now;
+      const left = shortViewMs(cfg) - (now - shortSince);
+      if (left > 0) return Math.min(left, IDLE_MS);
+      shortSince = now;
+      return rotate(cfg, hass) ? 0 : IDLE_MS;
+    }
+    shortSince = 0;
     const pos = getPos(scroller, horiz);
+
+    // Fin de la pause en bas : vue suivante, sauf si l'utilisateur est remonte
+    if (rotatePending) {
+      rotatePending = false;
+      if (cfg.rotateViews && pos >= max - END_TOLERANCE_PX) {
+        if (rotate(cfg, hass)) return 0;
+        dir = -1; // aucune autre vue a montrer : simple aller-retour
+      }
+    }
 
     // Resynchronisation si la position a change hors du moteur : geste de
     // l'utilisateur, contenu redimensionne, nouveau conteneur, reprise de pause.
@@ -768,14 +928,13 @@
     const durationMode = cfg.mode === "duration" && cfg.duration > 0;
     let pxMs;
     if (durationMode) {
-      if (newLeg || !legEndTs) {
-        legEndTs = now + cfg.duration * 1000;
+      const remaining = dir === 1 ? (max - virtualPos) : virtualPos;
+      // Nouveau trajet, ou reprise apres un arret : temps alloue au prorata de la
+      // distance restante, donc toujours a la vitesse nominale.
+      if (newLeg || !legEndTs || !lastActive || now - lastActive > 300) {
+        legEndTs = now + cfg.duration * 1000 * (remaining / max);
         newLeg = false;
       }
-      if (lastActive && now - lastActive > 300) {
-        legEndTs += now - lastActive;
-      }
-      const remaining = dir === 1 ? (max - virtualPos) : virtualPos;
       const timeLeft = Math.max(legEndTs - now, 16);
       pxMs = remaining / timeLeft;
     } else {
@@ -806,11 +965,8 @@
       lastWritten = max;
       pausedUntil = now + cfg.pause;
       newLeg = true;
-      if (cfg.rotateViews && gotoNextView(hass)) {
-        dir = 1;
-      } else {
-        dir = -1;
-      }
+      if (cfg.rotateViews) rotatePending = true;
+      else dir = -1;
     } else if (dir === -1 && (virtualPos <= 0.5 || newPos <= 0)) {
       setPos(scroller, horiz, 0);
       virtualPos = 0;
@@ -836,6 +992,14 @@
     return false;
   }
 
+  // Cellule d'une vue « sections » : <div class="card"> dont hui-grid-section
+  // entoure chaque carte, et qui garde sa place dans la grille meme vide.
+  function isGridCell(node) {
+    if (node.localName !== "div" || !node.classList.contains("card")) return false;
+    const root = node.getRootNode();
+    return !!(root && root.host && root.host.localName === "hui-grid-section");
+  }
+
   function connectedCardCount() {
     let n = 0;
     activeCards.forEach(function (c) { if (c.isConnected) n++; });
@@ -853,10 +1017,10 @@
     if (c === null || typeof c !== "object") {
       throw new Error("Invalid configuration.");
     }
-    if (c.mode !== undefined && c.mode !== "speed" && c.mode !== "duration") {
+    if (c.mode !== undefined && c.mode !== null && c.mode !== "speed" && c.mode !== "duration") {
       throw new Error("mode must be 'speed' or 'duration'.");
     }
-    if (c.axis !== undefined && c.axis !== "vertical" && c.axis !== "horizontal") {
+    if (c.axis !== undefined && c.axis !== null && c.axis !== "vertical" && c.axis !== "horizontal") {
       throw new Error("axis must be 'vertical' or 'horizontal'.");
     }
     const positive = ["speed", "duration", "interval"];
@@ -898,6 +1062,7 @@
     setConfig(config) {
       validateConfig(config);
       this._config = config || {};
+      this._effective = effectiveConfig(this._config);
       this._render();
     }
     set hass(hass) {
@@ -913,6 +1078,7 @@
     connectedCallback() {
       this._restoreHosts();
       this._preview = inEditorPreview(this);
+      this._dashboard = currentDashboard();
       if (!this._preview) {
         activeCards.add(this);
         attachListeners();
@@ -941,19 +1107,22 @@
       hidden.length = 0;
     }
     // Hors edition, masquer la carte ne suffit pas : en vue « sections » (HA 2024.3+)
-    // le conteneur <hui-card> occupe une cellule de la grille et laisse un trou.
-    // On masque donc aussi les conteneurs de mise en page qui l'entourent.
+    // ses conteneurs occupent une cellule de la grille et laissent un trou.
+    // On masque donc aussi les conteneurs de mise en page, cellule comprise.
     _hideHosts() {
       const hidden = this._hiddenHosts || (this._hiddenHosts = []);
       if (hidden.length) return;
       let node = this.parentNode;
       let guard = 0;
-      while (node && guard < 4) {
+      while (node && guard < 5) {
         guard++;
         const tag = node.localName || "";
-        if (tag !== "hui-card" && tag !== "hui-card-options" && tag !== "hui-card-container") break;
+        const cell = isGridCell(node);
+        if (!cell && tag !== "hui-card" && tag !== "hui-card-options"
+            && tag !== "hui-card-container") break;
         hidden.push({ el: node, prev: node.style.display });
         node.style.display = "none";
+        if (cell) break;
         node = node.parentNode;
       }
     }
@@ -980,9 +1149,8 @@
       const axis = c.axis === "horizontal"
         ? t(lang, "axisHorizontalShort")
         : t(lang, "axisVerticalShort");
-      const users = c.users
-        ? (Array.isArray(c.users) ? c.users.join(", ") : String(c.users))
-        : t(lang, "allUsers");
+      const allowed = toList(c.users);
+      const users = allowed ? allowed.join(", ") : t(lang, "allUsers");
 
       const box = document.createElement("div");
       box.style.cssText =
@@ -1054,17 +1222,18 @@
     customElements.define("kiosk-autoscroll-card", KioskAutoscrollCard);
   }
 
+  // `default` : affiche en filigrane quand le champ est vide.
   function buildSchema(mode, lang) {
     const main = mode === "duration"
-      ? { name: "duration", selector: { number: { min: 1, step: 1, mode: "box", unit_of_measurement: "s" } } }
-      : { name: "speed", selector: { number: { min: 0.05, step: 0.05, mode: "box" } } };
+      ? { name: "duration", default: DEFAULTS.duration, selector: { number: { min: 1, step: 1, mode: "box", unit_of_measurement: "s" } } }
+      : { name: "speed", default: DEFAULTS.speed, selector: { number: { min: 0.05, step: 0.05, mode: "box" } } };
     return [
       { name: "mode", selector: { select: { mode: "dropdown", options: [
         { value: "speed", label: t(lang, "optSpeed") },
         { value: "duration", label: t(lang, "optDuration") }
       ] } } },
       main,
-      { name: "pause", selector: { number: { min: 0, step: 100, mode: "box", unit_of_measurement: "ms" } } },
+      { name: "pause", default: DEFAULTS.pause, selector: { number: { min: 0, step: 100, mode: "box", unit_of_measurement: "ms" } } },
       { type: "expandable", title: t(lang, "advanced"), icon: "mdi:tune", schema: [
         { name: "axis", selector: { select: { mode: "dropdown", options: [
           { value: "vertical", label: t(lang, "optVertical") },
@@ -1072,7 +1241,7 @@
         ] } } },
         { name: "easing", selector: { boolean: {} } },
         { name: "hideScrollbar", selector: { boolean: {} } },
-        { name: "pauseOnInteraction", selector: { number: { min: 0, step: 500, mode: "box", unit_of_measurement: "ms" } } },
+        { name: "pauseOnInteraction", default: DEFAULTS.pauseOnInteraction, selector: { number: { min: 0, step: 500, mode: "box", unit_of_measurement: "ms" } } },
         { name: "rotateViews", selector: { boolean: {} } },
         { name: "entity", selector: { entity: {} } },
         { name: "activeHours", selector: { text: {} } },
@@ -1084,6 +1253,32 @@
         ] } } }
       ] }
     ];
+  }
+
+  // ha-form montre une liste vide ou un interrupteur eteint quand la cle manque :
+  // on lui donne la valeur que le moteur applique. Pas les nombres : la valeur
+  // reviendrait dans le champ des que l'utilisateur le vide.
+  const EDITOR_DEFAULTS = ["mode", "axis", "easing", "hideScrollbar", "rotateViews", "language"];
+
+  function editorData(config) {
+    const data = Object.assign({}, config);
+    EDITOR_DEFAULTS.forEach(function (k) {
+      if (isBlank(data[k])) data[k] = DEFAULTS[k];
+    });
+    data.users = toList(data.users) || []; // le YAML accepte aussi « a, b »
+    return data;
+  }
+  // Retour du formulaire : ni defaut jamais choisi, ni cle videe dans la config.
+  function configFromEditor(prev, value) {
+    const next = Object.assign({}, value);
+    EDITOR_DEFAULTS.forEach(function (k) {
+      if (isBlank(prev[k]) && next[k] === DEFAULTS[k]) delete next[k];
+    });
+    if (!toList(next.users)) delete next.users;
+    Object.keys(next).forEach(function (k) {
+      if (next[k] === undefined) delete next[k];
+    });
+    return next;
   }
 
   class KioskAutoscrollCardEditor extends HTMLElement {
@@ -1112,7 +1307,7 @@
           return tSub(lg, "helpers", sc.name);
         };
         this._form.addEventListener("value-changed", function (e) {
-          self._config = e.detail.value;
+          self._config = configFromEditor(self._config, e.detail.value);
           self.dispatchEvent(new CustomEvent("config-changed", {
             detail: { config: self._config },
             bubbles: true,
@@ -1131,7 +1326,10 @@
         this._lastMode = mode;
         this._lastLang = this._lang;
       }
-      this._form.data = this._config;
+      if (this._dataFor !== this._config) {
+        this._dataFor = this._config;
+        this._form.data = editorData(this._config);
+      }
     }
   }
 

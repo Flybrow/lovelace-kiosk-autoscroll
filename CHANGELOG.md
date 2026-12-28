@@ -2,6 +2,63 @@
 
 🇫🇷 **[Version française](CHANGELOG.fr.md)**
 
+## 2.5.5 — 28 December 2026
+
+### Rotation (`rotateViews`)
+
+- **Views are no longer skipped.** Home Assistant swaps views just after the
+  address changes, so the plugin still saw the previous view, already at the
+  bottom, and moved on at once: with five views, the second and fourth were never
+  shown on the first round. It now waits for the new view, and `pause` applies at
+  the bottom of each view, then at the top of the next one.
+- **Rotation no longer stops on a view that fits on the screen.** Such a view is
+  shown for twice the `pause`, 5 seconds at least (or for `duration` in
+  `duration` mode), then rotation moves on.
+- **Rotation no longer keeps returning to the first view** when the path of a view
+  contains an accented character.
+- **`entity` is now followed on views without a card**: turning the entity off
+  while one of them was displayed did not stop anything.
+- **A large card is no longer taken for the page**: on a view without a card, a
+  card with its own scroll area could start scrolling instead of the view.
+
+### Fixes
+
+- **The Settings page no longer scrolls on its own** after leaving a dashboard in
+  rotation. Home Assistant keeps the old dashboard on screen while the next page
+  loads, and the card took that page for its own.
+- **`mode: duration` no longer jumps after an interaction.** The page caught up in
+  a single frame with the time spent paused; it now carries on at the same pace.
+- **No more gap in “sections” views.** The card still took up a cell of the grid
+  and shifted the others; the whole cell is now hidden.
+- **Settings that silently stopped everything.** `users: []`, which the editor left
+  behind once the last person was removed, means everyone again. A number in
+  quotes (`pause: "4000"`) is read as a number. An option left empty (`speed:`)
+  uses its default.
+- **Closing a Home Assistant dialog** no longer cuts the pause short nor reverses
+  the direction.
+- **Scrolling no longer resumes under a finger** held on the screen for longer than
+  `pauseOnInteraction`.
+- **Editor**: options you have not set now show the value actually applied
+  (`easing` was shown as off while it was on), and changing the mode no longer
+  corrupts a `users` list written as text.
+- The hidden scrollbar no longer flashes when the view changes.
+- Setting the system clock back no longer extends a pause.
+- Engine errors are reported once in the browser console (`KIOSK-AUTOSCROLL`)
+  instead of being swallowed, and no longer repeat on every frame.
+
+### Performance
+
+- **No more regular freeze in rotation** on a large view without a card: the whole
+  dashboard was searched for its scrolling container every 5 seconds. The search
+  now starts from the displayed view. Measured on a view of 7,800 elements with the
+  CPU slowed down 6×: freezes of about 0.3 s gone, CPU use down from 16 % to 7 %.
+- A view with nothing to scroll is searched every 5 seconds instead of every
+  second.
+
+### Documentation
+
+- The `enabled` option is now listed in the README.
+
 ## 2.5.4 — 13 September 2026
 
 Includes versions 2.5.2 and 2.5.3, released on 13 September 2026.

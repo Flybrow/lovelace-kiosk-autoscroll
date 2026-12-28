@@ -102,6 +102,9 @@ Every option has a default: a card with no settings already scrolls correctly.
 | `activeHours`        | text             | —          | Active time range, e.g. `08:00-20:00`.           |
 | `users`              | list             | —          | Restrict to certain people / users.              |
 | `language`           | `auto`/`en`/`fr` | `auto`     | Language of the card and its editor.             |
+| `enabled`            | boolean          | `true`     | `false` turns the card off, kept in place (YAML). |
+
+An option left empty in YAML (`speed:` with no value) keeps its default.
 
 ### Scrolling
 
@@ -113,32 +116,39 @@ Every option has a default: a card with no settings already scrolls correctly.
     a less abrupt result.
 - **`mode: duration`** — the view is travelled end to end in **`duration`**
   seconds, **whatever its length**. The duration stays stable even if the
-  content changes size while scrolling (cards loading, graphs expanding…).
+  content changes size while scrolling (cards loading, graphs expanding…). After
+  an interaction, scrolling carries on at the same pace from where it stopped.
 - **`axis`** — `vertical` (up/down, default) or `horizontal` (left/right),
   useful for column views and wide panels.
 - **`hideScrollbar`** (default `false`) — hides the view's scrollbar for a
   full-screen look, without changing behaviour: touch, wheel and keyboard
   scrolling still work. The scrollbar is **restored automatically** in edit
-  mode, when leaving the view and if you remove the card. Works on
+  mode, when you leave the views concerned and if you remove the card. Works on
   Chrome/WebView, Firefox and Safari alike.
 
 ### Pauses
 
 - **`pause`** — dwell time at each end before heading back the other way (in
-  milliseconds; `4000` = 4 s).
+  milliseconds; `4000` = 4 s). With rotation, it applies at the bottom of a view,
+  then at the top of the next one.
 - **`pauseOnInteraction`** — when the user acts (touch, click, wheel, arrow
   keys), scrolling pauses for this delay, then **resumes in the direction it was
-  going** before the interaction (the position you scrolled to is kept).
+  going** before the interaction (the position you scrolled to is kept). While a
+  finger rests on the screen, scrolling waits; the delay starts when it is lifted.
 
 ### Rotating through the dashboard
 
 With **`rotateViews: true`**, the card no longer just goes back and forth on its
-own view: once at the bottom, it **moves to the next view** of the dashboard,
-and so on in a loop.
+own view: once at the bottom, it waits for `pause`, then **moves to the next
+view** of the dashboard, and so on in a loop.
 
 - Scrolling then covers **all pages**, including those **without a card**.
   **Subviews** (`subview: true`) and views **hidden** from the user (`visible`)
-  are excluded from the rotation.
+  are excluded from the rotation. The card's settings, including `entity` and
+  `activeHours`, also apply to the views without a card.
+- **Short views**: a view that fits on the screen has nothing to scroll. It is
+  shown for twice the `pause`, 5 seconds at least (or for `duration` in
+  `duration` mode), then rotation moves on.
 - **One card per page**: if another view has its own Kiosk card, that card drives
   its page (local settings take priority).
 - When you **leave the dashboard**, rotation stops.
@@ -233,7 +243,8 @@ users:
 No. In normal use it is **completely invisible and takes no space**: in a
 **sections** view, the surrounding grid container is hidden as well, so no empty
 cell is left behind. It only shows a box (title and settings summary) in **edit
-mode**, so you can still find it.
+mode**, so you can still find it. In a sections view, add it to an existing
+section: a section holding nothing but this card would keep its column.
 
 **How do I change the language?**
 It follows the Home Assistant language automatically. To force it, use the
@@ -246,7 +257,8 @@ as soon as the card is removed.
 **Nothing scrolls.**
 Check that you are not in edit mode, that the page has enough content to scroll,
 and that any conditions (`entity`, `activeHours`, `users`) are met. Remember to
-clear the browser cache after an update.
+clear the browser cache after an update. If it still does not scroll, look for a
+`KIOSK-AUTOSCROLL` error in the browser console.
 
 **How do I make it slower?**
 Lower `speed` (e.g. `0.25`) or switch to `mode: duration` with a large

@@ -105,6 +105,9 @@ déjà correctement.
 | `activeHours`        | texte           | —          | Plage horaire d'activité, ex. `08:00-20:00`.       |
 | `users`              | liste           | —          | Limite à certaines personnes / utilisateurs.       |
 | `language`           | `auto`/`en`/`fr`| `auto`     | Langue de la carte et de son éditeur.              |
+| `enabled`            | booléen         | `true`     | `false` désactive la carte sans la retirer (YAML). |
+
+Une option laissée vide en YAML (`speed:` sans valeur) garde sa valeur par défaut.
 
 ### Défilement
 
@@ -117,33 +120,41 @@ déjà correctement.
 - **`mode: duration`** — la vue est parcourue d'un bout à l'autre en
   **`duration`** secondes, **quelle que soit sa longueur**. La durée reste stable
   même si le contenu change de taille pendant le défilement (cartes qui se
-  chargent, graphiques qui s'agrandissent…).
+  chargent, graphiques qui s'agrandissent…). Après une interaction, le défilement
+  reprend à la même allure depuis l'endroit où il s'était arrêté.
 - **`axis`** — `vertical` (haut/bas, défaut) ou `horizontal` (gauche/droite),
   utile pour les vues en colonnes ou les panneaux larges.
 - **`hideScrollbar`** (défaut `false`) — masque la barre de défilement de la vue
   pour un rendu plein écran, sans changer le comportement : le défilement au
   doigt, à la molette ou au clavier reste possible. La barre est **rétablie
-  automatiquement** en mode édition, en quittant la vue et si vous retirez la
-  carte. Fonctionne aussi bien sur Chrome/WebView que Firefox et Safari.
+  automatiquement** en mode édition, quand vous quittez les vues concernées et si
+  vous retirez la carte. Fonctionne aussi bien sur Chrome/WebView que Firefox et
+  Safari.
 
 ### Pauses
 
 - **`pause`** — temps d'arrêt à chaque extrémité avant de repartir dans l'autre
-  sens (en millisecondes ; `4000` = 4 s).
+  sens (en millisecondes ; `4000` = 4 s). En rotation, il s'applique en bas d'une
+  vue, puis en haut de la suivante.
 - **`pauseOnInteraction`** — quand l'utilisateur agit (toucher, clic, molette,
   flèches), le défilement se met en pause pendant ce délai, puis **reprend dans
   le sens où il allait** avant l'interaction (la position atteinte manuellement
-  est conservée).
+  est conservée). Tant qu'un doigt reste posé sur l'écran, le défilement attend :
+  le délai commence quand il se lève.
 
 ### Rotation de tout le tableau de bord
 
 Avec **`rotateViews: true`**, la carte ne se contente plus de faire des
-allers-retours sur sa vue : arrivée en bas, elle **passe à la vue suivante** du
-tableau de bord, et ainsi de suite en boucle.
+allers-retours sur sa vue : arrivée en bas, elle marque la `pause`, puis **passe à
+la vue suivante** du tableau de bord, et ainsi de suite en boucle.
 
 - Le défilement couvre alors **toutes les pages**, y compris celles **sans
   carte**. Les **sous-vues** (`subview: true`) et les **vues masquées** pour
-  l'utilisateur (`visible`) sont exclues de la rotation.
+  l'utilisateur (`visible`) sont exclues de la rotation. Les réglages de la carte,
+  y compris `entity` et `activeHours`, valent aussi pour les vues sans carte.
+- **Vues courtes** : une vue qui tient à l'écran n'a rien à faire défiler. Elle
+  reste affichée deux fois la `pause`, 5 secondes au minimum (ou `duration` en
+  mode `duration`), puis la rotation continue.
 - **Une carte par page** : si une autre vue possède sa propre carte Kiosk, c'est
   elle qui pilote cette page (réglages locaux prioritaires).
 - Quand on **quitte le tableau de bord**, la rotation s'arrête.
@@ -239,7 +250,9 @@ users:
 Non. En utilisation normale elle est **totalement invisible et n'occupe aucune
 place** : dans une vue **sections**, le conteneur de grille qui l'entoure est
 masqué lui aussi, donc aucune cellule vide ne subsiste. Elle n'affiche un encart
-(titre et résumé des réglages) qu'en **mode édition**, pour rester repérable.
+(titre et résumé des réglages) qu'en **mode édition**, pour rester repérable. Dans
+une vue sections, ajoutez-la à une section existante : une section qui ne
+contiendrait qu'elle garderait sa colonne.
 
 **Le défilement continue alors que j'ai décoché « activé » / que je ne suis pas
 l'utilisateur autorisé ?**
@@ -255,7 +268,8 @@ Depuis la 2.3.0, les **sous-vues** (`subview: true`) et les **vues masquées**
 Vérifiez que vous n'êtes pas en mode édition, que la page contient assez de
 contenu pour défiler, et que les éventuelles conditions (`entity`, `activeHours`,
 `users`) sont remplies. Pensez à vider le cache du navigateur après une mise à
-jour.
+jour. Si rien ne défile toujours, cherchez une erreur `KIOSK-AUTOSCROLL` dans la
+console du navigateur.
 
 **Comment changer la langue ?**
 Elle suit automatiquement celle de Home Assistant. Pour la forcer, utilisez
